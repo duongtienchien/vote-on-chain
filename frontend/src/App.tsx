@@ -10,7 +10,8 @@ import { CandidateSkeleton } from './components/CandidateSkeleton';
 import { LiveEventsFeed } from './components/LiveEventsFeed';
 import { ContractConfigModal } from './components/ContractConfigModal';
 import { ToastContainer } from './components/ToastContainer';
-
+import { LocalFaucet } from './components/LocalFaucet';
+import { ExportResults } from './components/ExportResults';
 export const App: React.FC = () => {
   const {
     mode,
@@ -160,7 +161,36 @@ export const App: React.FC = () => {
           isLoading={isLoadingData}
           onOpenContractConfig={() => setIsContractModalOpen(true)}
         />
+{/* Công cụ hỗ trợ Blockchain - Hiếu */}
+<section className="space-y-4">
+  <div>
+    <h2 className="text-lg font-bold text-white">
+      Công cụ hỗ trợ bình chọn
+    </h2>
 
+    <p className="mt-1 text-sm text-slate-400">
+      Quản lý ETH thử nghiệm và xuất kết quả thống kê.
+    </p>
+  </div>
+
+  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+    <LocalFaucet
+      key={`${mode}-${account}-${chainId}`}
+      account={account}
+      balanceEth={balanceEth}
+      chainId={chainId}
+      mode={mode}
+      onRefresh={() => void refreshVotingData()}
+    />
+
+    <ExportResults
+      candidates={candidates}
+      totalVotes={totalVotes}
+      mode={mode}
+      contractAddress={contractAddress}
+    />
+  </div>
+</section>
         {/* Bảng điều khiển Demo & Công tắc test chặn từ Smart Contract */}
         <DemoControlPanel
           mode={mode}
