@@ -27,6 +27,14 @@ async function main() {
   console.log("DEPLOY THANH CONG 100%!");
   console.log("Contract Address:", contractAddress);
   console.log("==========================================");
+
+  // 5. Ghi địa chỉ vào frontend/.env.local để giao diện tự dùng địa chỉ mới
+  const envPath = "./frontend/.env.local";
+  fs.writeFileSync(
+    envPath,
+    `VITE_CONTRACT_ADDRESS=${contractAddress}\nVITE_RPC_URL=http://127.0.0.1:8545\nVITE_CHAIN_ID=31337\n`
+  );
+  console.log("Da ghi dia chi vao", envPath, "(khoi dong lai frontend de nhan dia chi moi)");
 }
 
 main().catch((error) => {
