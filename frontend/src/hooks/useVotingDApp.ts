@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowserProvider,
   Contract,
-  ContractEventPayload,
-  EventLog,
   isAddress,
   JsonRpcProvider,
 } from 'ethers';
@@ -15,6 +13,10 @@ import {
   HARDHAT_NETWORK_PARAMS,
   HARDHAT_RPC_URL,
 } from '../config/contract';
+import {
+  fetchVotedEventHistory,
+  subscribeVotedEvents,
+} from '../services/votedEventListener';
 import {
   ActiveVoteState,
   AppMode,
@@ -80,6 +82,7 @@ export function useVotingDApp() {
 
   // Refs tránh stale closure và chống nhân đôi sự kiện Voted
   const seenEventIdsRef = useRef<Set<string>>(new Set());
+  const liveTxHashesRef = useRef<Set<string>>(new Set());
   const candidatesRef = useRef<Candidate[]>([]);
   const accountRef = useRef<string | null>(null);
 
@@ -252,51 +255,42 @@ export function useVotingDApp() {
           setHasCurrentWalletVoted(false);
         }
 
-        // Tải lịch sử các sự kiện Voted đã phát sinh trên chuỗi khối
+        // Tải lịch sử các sự kiện Voted đã phát sinh trên chuỗi khối (kèm timestamp thực từ Block)
         try {
-          const filter = contract.filters.Voted();
-          const logs = await contract.queryFilter(filter, 0, 'latest');
           const candidateMap = new Map(
             parsedCandidates.map((c) => [c.id, c.name])
           );
-
-          const mappedLogs: VoteEventLog[] = logs
-            .filter((log): log is EventLog => 'args' in log)
-            .map((log) => {
-              const voter = String(log.args[0]);
-              const candId = Number(log.args[1]);
-              const uniqueId = `${log.transactionHash}-${log.index}`;
-              seenEventIdsRef.current.add(uniqueId);
-              return {
-                id: uniqueId,
-                voter,
-                candidateId: candId,
-                candidateName:
-                  candidateMap.get(candId) || `Ứng cử viên #${candId}`,
-                txHash: log.transactionHash,
-                blockNumber: log.blockNumber,
-                timestamp: Date.now() - 1000,
-                isLive: false,
-              };
-            })
-            .reverse();
+          const mappedLogs = await fetchVotedEventHistory(
+            contract,
+            provider,
+            candidateMap
+          );
+          mappedLogs.forEach((item) => {
+            seenEventIdsRef.current.add(item.id);
+          });
 
           setEventLogs((prev) => {
             // Giữ nguyên timestamp và cờ isLive của các sự kiện vừa bắt trực tiếp trong phiên
             const existingById = new Map(prev.map((item) => [item.id, item]));
             return mappedLogs.map((item) => {
               const prevItem = existingById.get(item.id);
-              return prevItem
-                ? {
-                    ...item,
-                    timestamp: prevItem.timestamp,
-                    isLive: prevItem.isLive,
-                  }
-                : item;
+              const isSessionLive =
+                Boolean(prevItem?.isLive) ||
+                (Boolean(item.txHash) &&
+                  liveTxHashesRef.current.has(item.txHash));
+              return {
+                ...item,
+                timestamp: prevItem ? prevItem.timestamp : item.timestamp,
+                isLive: isSessionLive,
+              };
             });
           });
         } catch {
           // Không làm gián đoạn tải ứng viên nếu queryFilter không khả dụng
+        }
+
+        if (provider instanceof JsonRpcProvider) {
+          provider.destroy();
         }
 
         setChainStatus('ready');
@@ -478,97 +472,62 @@ export function useVotingDApp() {
       return unsubscribeMock;
     }
 
-    // 2. Lắng nghe trực tiếp contract.on("Voted", ...) trên Hardhat Node
+    // 2. Lắng nghe trực tiếp contract.on("Voted", ...) thông qua module votedEventListener
     if (chainStatus !== 'ready' || !isAddress(contractAddress)) {
       return;
     }
 
-    let isDisposed = false;
-    const pollingProvider = new JsonRpcProvider(HARDHAT_RPC_URL);
-    pollingProvider.pollingInterval = 1000;
-
-    const eventContract = new Contract(
+    return subscribeVotedEvents({
       contractAddress,
-      CONTRACT_ABI,
-      pollingProvider
-    );
+      rpcUrl: HARDHAT_RPC_URL,
+      pollingIntervalMs: 1000,
+      resolveCandidateName: (candidateId) => {
+        const matched = candidatesRef.current.find((c) => c.id === candidateId);
+        return matched?.name || `Ứng cử viên #${candidateId}`;
+      },
+      onVoted: (liveLog) => {
+        // Tránh xử lý trùng lặp cùng 1 sự kiện (bao gồm cả block mới nhất do ethers poller đẩy lại khi mới mở trang)
+        if (seenEventIdsRef.current.has(liveLog.id)) {
+          return;
+        }
+        seenEventIdsRef.current.add(liveLog.id);
+        if (liveLog.txHash) {
+          liveTxHashesRef.current.add(liveLog.txHash);
+        }
 
-    const handleVotedOnChain = (
-      voter: string,
-      candidateIdBig: bigint,
-      payload: ContractEventPayload
-    ) => {
-      if (isDisposed) return;
-
-      const candidateId = Number(candidateIdBig);
-      const txHash = payload?.log?.transactionHash || '';
-      const logIndex = payload?.log?.index ?? 0;
-      const blockNumber = payload?.log?.blockNumber;
-      const eventId = txHash
-        ? `${txHash}-${logIndex}`
-        : `${voter}-${candidateId}-${Date.now()}`;
-
-      // Tránh xử lý trùng lặp cùng 1 sự kiện
-      if (seenEventIdsRef.current.has(eventId)) {
-        return;
-      }
-      seenEventIdsRef.current.add(eventId);
-
-      const matchedCandidate = candidatesRef.current.find(
-        (c) => c.id === candidateId
-      );
-      const candidateName =
-        matchedCandidate?.name || `Ứng cử viên #${candidateId}`;
-
-      // Nhảy số phiếu trực tiếp ngay lập tức trên giao diện
-      setCandidates((prev) =>
-        prev.map((c) =>
-          c.id === candidateId ? { ...c, voteCount: c.voteCount + 1 } : c
-        )
-      );
-
-      // Bổ sung vào bảng Nhật ký bỏ phiếu trực tiếp (On-Chain Events)
-      const liveLog: VoteEventLog = {
-        id: eventId,
-        voter,
-        candidateId,
-        candidateName,
-        txHash,
-        blockNumber,
-        timestamp: Date.now(),
-        isLive: true,
-      };
-
-      setEventLogs((prev) => {
-        if (prev.some((e) => e.id === eventId)) return prev;
-        return [liveLog, ...prev];
-      });
-
-      // Nếu sự kiện đến từ chính ví đang mở hoặc ví khác trên trình duyệt khác, đồng bộ lại trạng thái chuẩn xác
-      if (
-        accountRef.current &&
-        voter.toLowerCase() === accountRef.current.toLowerCase()
-      ) {
-        setHasCurrentWalletVoted(true);
-      } else {
-        pushToast(
-          'info',
-          'Sự kiện Voted mới trên Blockchain!',
-          `Ví ${shortenAddress(voter)} vừa bầu cho "${candidateName}". Số phiếu đã tự động cập nhật.`,
-          txHash
+        // Nhảy số phiếu trực tiếp ngay lập tức trên giao diện
+        setCandidates((prev) =>
+          prev.map((c) =>
+            c.id === liveLog.candidateId
+              ? { ...c, voteCount: c.voteCount + 1 }
+              : c
+          )
         );
-      }
 
-      void refreshVotingData({ silent: true });
-    };
+        // Bổ sung vào bảng Nhật ký bỏ phiếu trực tiếp (On-Chain Events)
+        setEventLogs((prev) => {
+          if (prev.some((e) => e.id === liveLog.id)) return prev;
+          return [liveLog, ...prev];
+        });
 
-    void eventContract.on('Voted', handleVotedOnChain);
+        // Nếu sự kiện đến từ chính ví đang mở hoặc ví khác trên trình duyệt khác, đồng bộ lại trạng thái chuẩn xác
+        if (
+          accountRef.current &&
+          liveLog.voter.toLowerCase() === accountRef.current.toLowerCase()
+        ) {
+          setHasCurrentWalletVoted(true);
+        } else {
+          pushToast(
+            'info',
+            'Sự kiện Voted mới trên Blockchain!',
+            `Ví ${shortenAddress(liveLog.voter)} vừa bầu cho "${liveLog.candidateName}". Số phiếu đã tự động cập nhật.`,
+            liveLog.txHash
+          );
+        }
 
-    return () => {
-      isDisposed = true;
-      void eventContract.off('Voted', handleVotedOnChain);
-      pollingProvider.destroy();
-    };
+        void refreshVotingData({ silent: true });
+      },
+    });
   }, [mode, chainStatus, contractAddress, pushToast, refreshVotingData]);
 
   // Hàm Kết nối ví MetaMask
@@ -812,6 +771,9 @@ export function useVotingDApp() {
 
         const receipt = await tx.wait();
         const confirmedHash: string = receipt?.hash || tx.hash;
+        if (confirmedHash) {
+          liveTxHashesRef.current.add(confirmedHash);
+        }
 
         setActiveVote({
           phase: 'success',
@@ -968,6 +930,7 @@ export function useVotingDApp() {
       const cleaned = nextAddress.trim();
       setContractAddress(cleaned);
       seenEventIdsRef.current.clear();
+      liveTxHashesRef.current.clear();
       setEventLogs([]);
       setLastRevertAlert(null);
       pushToast(
