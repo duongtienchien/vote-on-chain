@@ -61,3 +61,46 @@ npm run dev
 ```
 
 Mở trình duyệt tại `http://localhost:5173`.
+
+## Công cụ hỗ trợ giao dịch và thống kê – Hiếu
+
+### Local ETH Faucet
+
+- Cấp ETH thử nghiệm trực tiếp trên giao diện DApp.
+- Đưa số dư ví lên 100 ETH nếu số dư hiện tại thấp hơn 100 ETH.
+- Kiểm tra mạng Hardhat Local với Chain ID 31337.
+- Sử dụng hardhat_setBalance để cập nhật số dư.
+- Tạo block mới bằng evm_mine nhằm hỗ trợ đồng bộ số dư với MetaMask.
+- Chỉ phục vụ môi trường phát triển cục bộ.
+
+### Export Voting Results
+
+- Xuất kết quả bình chọn dưới định dạng CSV.
+- Bao gồm ID ứng cử viên, tên, số phiếu và tỷ lệ bình chọn.
+- Ghi nhận thời gian xuất, địa chỉ Smart Contract và chế độ hoạt động.
+- Hỗ trợ UTF-8 BOM để mở bằng Microsoft Excel.
+- Phòng ngừa CSV Formula Injection đối với dữ liệu văn bản.
+
+### Transaction Preflight
+
+- Kiểm tra mạng Blockchain trước khi gửi giao dịch.
+- Kiểm tra tính hợp lệ bằng staticCall().
+- Ước tính gas bằng estimateGas() và bổ sung 20% gas dự phòng.
+- Kiểm tra số dư ETH có đủ trả phí giao dịch hay không.
+- Đọc nonce và thông tin phí giao dịch phục vụ chẩn đoán lỗi.
+- Giữ nguyên chức năng kiểm thử Revert và Event Listener của hệ thống.
+
+### Kết quả kiểm thử
+
+- Xuất kết quả CSV: Thành công.
+- Kiểm tra số dư ETH: Thành công.
+- Bỏ phiếu qua MetaMask sau khi tích hợp Preflight: Thành công.
+- Cập nhật kết quả và sự kiện Voted: Thành công.
+- TypeScript Check: Không báo lỗi.
+- Production Build: Thành công.
+
+### Lưu ý khi sử dụng
+
+Khi khởi động lại Hardhat Node, dữ liệu bình chọn, số dư và nonce có thể trở về trạng thái ban đầu. Cần triển khai lại Smart Contract và cấp lại ETH thử nghiệm. Nếu MetaMask chưa cập nhật số dư, có thể cần tạo block mới và làm mới kết nối ví.
+
+Local Faucet không được sử dụng trên mạng Blockchain thật.

@@ -33,7 +33,7 @@ import {
 } from '../utils/format';
 import { parseWeb3Error } from '../utils/errorParser';
 import { MOCK_WALLETS, mockBlockchain } from '../services/mockBlockchain';
-
+import { prepareVoteTransaction } from '../utils/transaction';
 export type ChainConnectionStatus =
   | 'connecting'
   | 'ready'
@@ -756,11 +756,14 @@ export function useVotingDApp() {
         // Khi bật công tắc "Mở khóa test chặn từ Contract", truyền gasLimit tường minh để
         // MetaMask mở cửa sổ ký giao dịch thực tế và gửi thẳng lên Hardhat Node nhằm chứng minh
         // Smart Contract tự động revert với thông báo "Ban da thuc hien bo phieu roi!"
-        const txOverrides =
-          hasCurrentWalletVoted && unlockContractRevertTest
-            ? { gasLimit: 150000n }
-            : {};
-
+const txOverrides =
+  hasCurrentWalletVoted && unlockContractRevertTest
+    ? { gasLimit: 150000n }
+    : await prepareVoteTransaction(
+        votingContract,
+        signer,
+        candidateId
+      );
         const tx = await votingContract.vote(BigInt(candidateId), txOverrides);
 
         setActiveVote({
@@ -800,6 +803,7 @@ export function useVotingDApp() {
           );
         }, 3800);
       } catch (err) {
+          console.error('Voting transaction error:', err);
         // Giải mã chính xác thông báo require(...) từ Hardhat EVM ngay cả khi MetaMask bọc lỗi -32603
         let fallbackRevertReason: string | undefined;
         try {
